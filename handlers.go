@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
+
+	"github.com/lmilojevicc/chirpy/internal/database"
 )
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	dbQueries      *database.Queries
 }
 
 func newApiConfig() apiConfig {
@@ -50,18 +54,78 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("OK"))
 }
 
-type validateChirpyRequest struct {
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+type SuccessResponse struct {
+	CleanedBody string `json:"cleaned_body"`
+}
+
+type ChirpyRequest struct {
 	Body string `json:"body"`
 }
 
-func handleValidateChirpy(w http.ResponseWriter, r *http.Request) {
+func respondWithError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(ErrorResponse{Error: message})
+}
 
-	decoder := json.NewDecoder(r.Body)
-	chirpyRequest := validateChirpyRequest{}
-	if err := decoder.Decode(&chirpyRequest); err != nil {
-		w.WriteHeader(400)
-		w.Write([]byte("Bad request"))
+func respondWithJSON(w http.ResponseWriter, status int, payload interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(payload)
+}
+
+func handleValidateChirpy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
+
+	if r.ContentLength == 0 {
+		respondWithError(w, http.StatusBadRequest, "Bad request - empty body")
+		return
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	chirpyRequest := ChirpyRequest{}
+
+	if err := decoder.Decode(&chirpyRequest); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Bad request - invalid JSON")
+		return
+	}
+
+	if chirpyRequest.Body == "" {
+		respondWithError(w, http.StatusBadRequest, "Bad request - missing or empty 'body' field")
+		return
+	}
+
+	if len(chirpyRequest.Body) > 140 {
+		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
+		return
+	}
+
+	cleaned := getCleanedBody(chirpyRequest.Body)
+
+	respondWithJSON(w, http.StatusOK, SuccessResponse{CleanedBody: cleaned})
+}
+
+func getCleanedBody(body string) string {
+	badWords := map[string]struct{}{
+		"kerfuffle": {},
+		"sharbert":  {},
+		"fornax":    {},
+	}
+
+	words := strings.Split(body, " ")
+	for i, word := range words {
+		loweredWord := strings.ToLower(word)
+		if _, ok := badWords[loweredWord]; ok {
+			words[i] = "****"
+		}
+	}
+	cleaned := strings.Join(words, " ")
+	return cleaned
 }
