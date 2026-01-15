@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"strings"
 	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/lmilojevicc/chirpy/internal/database"
 )
@@ -13,10 +17,6 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	dbQueries      *database.Queries
-}
-
-func newApiConfig() apiConfig {
-	return apiConfig{}
 }
 
 func (conf *apiConfig) middlewareMetricsIncrement(next http.Handler) http.Handler {
@@ -128,4 +128,46 @@ func getCleanedBody(body string) string {
 	}
 	cleaned := strings.Join(words, " ")
 	return cleaned
+}
+
+type CreateUserRequest struct {
+	Email string `json:"email"`
+}
+
+func (conf *apiConfig) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength == 0 {
+		respondWithError(w, 400, "Bad request")
+		return
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	createUserRequest := CreateUserRequest{}
+	if err := decoder.Decode(&createUserRequest); err != nil {
+		respondWithError(w, 500, "Something went wrong")
+		return
+	}
+
+	email, err := mail.ParseAddress(createUserRequest.Email)
+	if err != nil {
+		respondWithError(w, 400, "Invalid email format")
+		return
+	}
+
+	dbUser, err := conf.dbQueries.CreateUser(r.Context(), email.Address)
+	if err != nil {
+		respondWithError(w, 500, "Failed to create user")
+		return
+	}
+
+	respondWithJSON(w, 201, struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Email     string    `json:"email"`
+	}{
+		ID:        dbUser.ID,
+		CreatedAt: dbUser.CreatedAt,
+		UpdatedAt: dbUser.UpdatedAt,
+		Email:     dbUser.Email,
+	})
 }

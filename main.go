@@ -2,25 +2,38 @@ package main
 
 import (
 	"database/sql"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
 
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 
 	"github.com/lmilojevicc/chirpy/internal/database"
 )
 
 func main() {
+	err := godotenv.Load()
+	if err != nil {
+		log.Fatalf("error loading .env file")
+		return
+	}
+
 	dbURL := os.Getenv("DB_URL")
+
 	const filepathRoot = "."
 
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
-		fmt.Errorf("couldn't connect to db: %v", err)
+		log.Fatalf("couldn't connect to db: %v", err)
 		return
 	}
+
+	err = db.Ping()
+	if err != nil {
+		log.Fatalf("error connecting to database: %v", err)
+	}
+
 	dbQueries := database.New(db)
 
 	conf := apiConfig{
@@ -36,6 +49,7 @@ func main() {
 	mux.HandleFunc("POST /admin/reset", conf.handleReset)
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirpy)
+	mux.HandleFunc("POST /api/users", conf.handleCreateUser)
 
 	server := http.Server{
 		Handler: mux,
