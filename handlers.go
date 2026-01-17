@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -54,62 +55,20 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("OK"))
 }
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
-type SuccessResponse struct {
-	CleanedBody string `json:"cleaned_body"`
-}
-
-type ChirpyRequest struct {
-	Body string `json:"body"`
-}
-
 func respondWithError(w http.ResponseWriter, status int, message string) {
+	type errorResponse struct {
+		Error string `json:"error"`
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(ErrorResponse{Error: message})
+	json.NewEncoder(w).Encode(errorResponse{Error: message})
 }
 
 func respondWithJSON(w http.ResponseWriter, status int, payload interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(payload)
-}
-
-func handleValidateChirpy(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-
-	if r.ContentLength == 0 {
-		respondWithError(w, http.StatusBadRequest, "Bad request - empty body")
-		return
-	}
-
-	decoder := json.NewDecoder(r.Body)
-	chirpyRequest := ChirpyRequest{}
-
-	if err := decoder.Decode(&chirpyRequest); err != nil {
-		respondWithError(w, http.StatusBadRequest, "Bad request - invalid JSON")
-		return
-	}
-
-	if chirpyRequest.Body == "" {
-		respondWithError(w, http.StatusBadRequest, "Bad request - missing or empty 'body' field")
-		return
-	}
-
-	if len(chirpyRequest.Body) > 140 {
-		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
-		return
-	}
-
-	cleaned := getCleanedBody(chirpyRequest.Body)
-
-	respondWithJSON(w, http.StatusOK, SuccessResponse{CleanedBody: cleaned})
 }
 
 func getCleanedBody(body string) string {
@@ -130,18 +89,18 @@ func getCleanedBody(body string) string {
 	return cleaned
 }
 
-type CreateUserRequest struct {
-	Email string `json:"email"`
-}
-
 func (conf *apiConfig) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	type payload struct {
+		Email string `json:"email"`
+	}
+
 	if r.ContentLength == 0 {
 		respondWithError(w, 400, "Bad request")
 		return
 	}
 
 	decoder := json.NewDecoder(r.Body)
-	createUserRequest := CreateUserRequest{}
+	createUserRequest := payload{}
 	if err := decoder.Decode(&createUserRequest); err != nil {
 		respondWithError(w, 500, "Something went wrong")
 		return
@@ -169,5 +128,62 @@ func (conf *apiConfig) handleCreateUser(w http.ResponseWriter, r *http.Request) 
 		CreatedAt: dbUser.CreatedAt,
 		UpdatedAt: dbUser.UpdatedAt,
 		Email:     dbUser.Email,
+	})
+}
+
+func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request) {
+	type payload struct {
+		Body   string    `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
+	}
+
+	if r.Method != http.MethodPost {
+		respondWithError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	if r.ContentLength == 0 {
+		respondWithError(w, http.StatusBadRequest, "Bad request - empty body")
+		return
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	chirpPayload := payload{}
+
+	if err := decoder.Decode(&chirpPayload); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Bad request - invalid JSON")
+		return
+	}
+
+	if chirpPayload.Body == "" {
+		respondWithError(w, http.StatusBadRequest, "Bad request - missing or empty 'body' field")
+		return
+	}
+
+	if len(chirpPayload.Body) > 140 {
+		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
+		return
+	}
+
+	cleaned := getCleanedBody(chirpPayload.Body)
+	chirp, err := conf.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{Body: cleaned, UserID: chirpPayload.UserID})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Error creating chirp")
+		log.Printf("error creating chirp: %v", err)
+		return
+	}
+
+	respondWithJSON(w, http.StatusCreated, struct {
+		ID        uuid.UUID `json:"id"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+	}{
+		ID:        chirp.ID,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
 	})
 }
