@@ -51,6 +51,7 @@ func main() {
 	mux.HandleFunc("POST /api/users", conf.handleCreateUser)
 	mux.HandleFunc("POST /api/chirps", conf.handleCreateChirp)
 	mux.HandleFunc("GET /api/chirps", conf.handleGetAllChirps)
+	mux.HandleFunc("GET /api/chirps/{chirpID}", conf.handleGetChirp)
 
 	server := http.Server{
 		Handler: mux,

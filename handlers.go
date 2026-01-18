@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -173,19 +174,27 @@ func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	respondWithJSON(w, http.StatusCreated, struct {
-		ID        uuid.UUID `json:"id"`
-		Body      string    `json:"body"`
-		UserID    uuid.UUID `json:"user_id"`
-		CreatedAt time.Time `json:"created_at"`
-		UpdatedAt time.Time `json:"updated_at"`
-	}{
+	chirpResponse := convertToChirpResponse(chirp)
+
+	respondWithJSON(w, http.StatusCreated, chirpResponse)
+}
+
+type ChirpResponse struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Body      string    `json:"body"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func convertToChirpResponse(chirp database.Chirp) ChirpResponse {
+	return ChirpResponse{
 		ID:        chirp.ID,
-		Body:      chirp.Body,
-		UserID:    chirp.UserID,
 		CreatedAt: chirp.CreatedAt,
 		UpdatedAt: chirp.UpdatedAt,
-	})
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	}
 }
 
 func (conf *apiConfig) handleGetAllChirps(w http.ResponseWriter, r *http.Request) {
@@ -195,24 +204,33 @@ func (conf *apiConfig) handleGetAllChirps(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	type chirpResponse struct {
-		ID        uuid.UUID `json:"id"`
-		CreatedAt time.Time `json:"created_at"`
-		UpdatedAt time.Time `json:"updated_at"`
-		Body      string    `json:"body"`
-		UserID    uuid.UUID `json:"user_id"`
-	}
-
-	resp := make([]chirpResponse, len(chirps))
+	resp := make([]ChirpResponse, len(chirps))
 	for i, chirp := range chirps {
-		resp[i] = chirpResponse{
-			ID:        chirp.ID,
-			CreatedAt: chirp.CreatedAt,
-			UpdatedAt: chirp.UpdatedAt,
-			Body:      chirp.Body,
-			UserID:    chirp.UserID,
-		}
+		resp[i] = convertToChirpResponse(chirp)
 	}
 
 	respondWithJSON(w, http.StatusOK, resp)
+}
+
+func (conf *apiConfig) handleGetChirp(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("chirpID")
+	id, err := uuid.Parse(idStr)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "id is not valid uuid")
+		return
+	}
+
+	chirp, err := conf.dbQueries.GetChirp(r.Context(), id)
+	if err == sql.ErrNoRows {
+		respondWithError(w, http.StatusNotFound, fmt.Sprintf("chirp with id %s doesn't exist", id.String()))
+		return
+	}
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, fmt.Sprintf("couldn't get chirp with id: %s", id.String()))
+		return
+	}
+
+	chirpResponse := convertToChirpResponse(chirp)
+
+	respondWithJSON(w, http.StatusOK, chirpResponse)
 }
