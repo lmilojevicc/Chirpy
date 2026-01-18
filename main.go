@@ -50,6 +50,7 @@ func main() {
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("POST /api/users", conf.handleCreateUser)
 	mux.HandleFunc("POST /api/chirps", conf.handleCreateChirp)
+	mux.HandleFunc("GET /api/chirps", conf.handleGetAllChirps)
 
 	server := http.Server{
 		Handler: mux,

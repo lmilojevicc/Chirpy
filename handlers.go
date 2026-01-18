@@ -187,3 +187,32 @@ func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request)
 		UpdatedAt: chirp.UpdatedAt,
 	})
 }
+
+func (conf *apiConfig) handleGetAllChirps(w http.ResponseWriter, r *http.Request) {
+	chirps, err := conf.dbQueries.GetChirps(r.Context())
+	if err != nil {
+		respondWithError(w, 500, "Couldn't get chirps")
+		return
+	}
+
+	type chirpResponse struct {
+		ID        uuid.UUID `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		Body      string    `json:"body"`
+		UserID    uuid.UUID `json:"user_id"`
+	}
+
+	resp := make([]chirpResponse, len(chirps))
+	for i, chirp := range chirps {
+		resp[i] = chirpResponse{
+			ID:        chirp.ID,
+			CreatedAt: chirp.CreatedAt,
+			UpdatedAt: chirp.UpdatedAt,
+			Body:      chirp.Body,
+			UserID:    chirp.UserID,
+		}
+	}
+
+	respondWithJSON(w, http.StatusOK, resp)
+}
