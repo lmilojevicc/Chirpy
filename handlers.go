@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lmilojevicc/chirpy/internal/auth"
 	"github.com/lmilojevicc/chirpy/internal/database"
 )
 
@@ -90,9 +91,26 @@ func getCleanedBody(body string) string {
 	return cleaned
 }
 
+type UserResponse struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Email     string    `json:"email"`
+}
+
+func convertToUserResponse(user database.User) UserResponse {
+	return UserResponse{
+		ID:        user.ID,
+		CreatedAt: user.CreatedAt,
+		UpdatedAt: user.UpdatedAt,
+		Email:     user.Email,
+	}
+}
+
 func (conf *apiConfig) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	type payload struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 
 	if r.ContentLength == 0 {
@@ -113,23 +131,24 @@ func (conf *apiConfig) handleCreateUser(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	dbUser, err := conf.dbQueries.CreateUser(r.Context(), email.Address)
+	hash, err := auth.HashPassword(createUserRequest.Password)
 	if err != nil {
 		respondWithError(w, 500, "Failed to create user")
 		return
 	}
 
-	respondWithJSON(w, 201, struct {
-		ID        uuid.UUID `json:"id"`
-		CreatedAt time.Time `json:"created_at"`
-		UpdatedAt time.Time `json:"updated_at"`
-		Email     string    `json:"email"`
-	}{
-		ID:        dbUser.ID,
-		CreatedAt: dbUser.CreatedAt,
-		UpdatedAt: dbUser.UpdatedAt,
-		Email:     dbUser.Email,
+	dbUser, err := conf.dbQueries.CreateUser(r.Context(), database.CreateUserParams{
+		Email:          email.Address,
+		HashedPassword: hash,
 	})
+	if err != nil {
+		respondWithError(w, 500, "Failed to create user")
+		return
+	}
+
+	userResponse := convertToUserResponse(dbUser)
+
+	respondWithJSON(w, 201, userResponse)
 }
 
 func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request) {
@@ -233,4 +252,47 @@ func (conf *apiConfig) handleGetChirp(w http.ResponseWriter, r *http.Request) {
 	chirpResponse := convertToChirpResponse(chirp)
 
 	respondWithJSON(w, http.StatusOK, chirpResponse)
+}
+
+func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
+	type payload struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+
+	if r.ContentLength == 0 {
+		respondWithError(w, http.StatusBadRequest, "Bad request - empty body")
+		return
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	var loginRequest payload
+	if err := decoder.Decode(&loginRequest); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Server error")
+		return
+	}
+
+	dbUser, err := conf.dbQueries.GetUserByEmail(r.Context(), loginRequest.Email)
+	if err == sql.ErrNoRows {
+		respondWithError(w, http.StatusNotFound, fmt.Sprintf("User with %s email doesn't exist", loginRequest.Email))
+		return
+	}
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Server error")
+		return
+	}
+
+	match, err := auth.CheckPasswordHash(loginRequest.Password, dbUser.HashedPassword)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Server error")
+		return
+	}
+
+	if !match {
+		respondWithError(w, http.StatusUnauthorized, "Wrong credentials")
+		return
+	}
+
+	userResponse := convertToUserResponse(dbUser)
+	respondWithJSON(w, 200, userResponse)
 }
