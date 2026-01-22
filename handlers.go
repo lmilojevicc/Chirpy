@@ -30,6 +30,7 @@ func (conf *apiConfig) middlewareMetricsIncrement(next http.Handler) http.Handle
 }
 
 func (conf *apiConfig) handleReset(w http.ResponseWriter, r *http.Request) {
+	conf.dbQueries.Reset(r.Context())
 	conf.fileserverHits.Store(0)
 	w.WriteHeader(200)
 }
