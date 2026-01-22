@@ -20,6 +20,7 @@ import (
 type apiConfig struct {
 	fileserverHits atomic.Int32
 	dbQueries      *database.Queries
+	jwtSecret      string
 }
 
 func (conf *apiConfig) middlewareMetricsIncrement(next http.Handler) http.Handler {
@@ -176,6 +177,19 @@ func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	token, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Couldn't find JWT")
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, conf.jwtSecret)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Token invalid or expired")
+		log.Printf("token: %v\nerror: %v", token, err)
+		return
+	}
+
 	if chirpPayload.Body == "" {
 		respondWithError(w, http.StatusBadRequest, "Bad request - missing or empty 'body' field")
 		return
@@ -187,7 +201,8 @@ func (conf *apiConfig) handleCreateChirp(w http.ResponseWriter, r *http.Request)
 	}
 
 	cleaned := getCleanedBody(chirpPayload.Body)
-	chirp, err := conf.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{Body: cleaned, UserID: chirpPayload.UserID})
+
+	chirp, err := conf.dbQueries.CreateChirp(r.Context(), database.CreateChirpParams{Body: cleaned, UserID: userID})
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Error creating chirp")
 		log.Printf("error creating chirp: %v", err)
@@ -257,8 +272,9 @@ func (conf *apiConfig) handleGetChirp(w http.ResponseWriter, r *http.Request) {
 
 func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
 	type payload struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email            string `json:"email"`
+		Password         string `json:"password"`
+		ExpiresInSeconds *int   `json:"expires_in_seconds"`
 	}
 
 	if r.ContentLength == 0 {
@@ -294,6 +310,31 @@ func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	const defaultExpiration = 3600
+	const maxExpiration = 3600
+
+	expirationSeconds := defaultExpiration
+	if loginRequest.ExpiresInSeconds != nil {
+		expirationSeconds = *loginRequest.ExpiresInSeconds
+	}
+
+	if expirationSeconds > maxExpiration || expirationSeconds <= 0 {
+		expirationSeconds = maxExpiration
+	}
+
+	token, err := auth.MakeJWT(dbUser.ID, conf.jwtSecret, time.Duration(expirationSeconds)*time.Second)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create token")
+		return
+	}
+
 	userResponse := convertToUserResponse(dbUser)
-	respondWithJSON(w, 200, userResponse)
+
+	respondWithJSON(w, http.StatusOK, struct {
+		UserResponse
+		Token string `json:"token"`
+	}{
+		UserResponse: userResponse,
+		Token:        token,
+	})
 }
