@@ -19,7 +19,7 @@ func main() {
 		return
 	}
 
-	dbURL := os.Getenv("DB_URL")
+	dbURL := os.Getenv("POSTGRES_URL")
 	jwtSecret := os.Getenv("JWT_SECRET")
 
 	const filepathRoot = "."
@@ -38,11 +38,12 @@ func main() {
 	dbQueries := database.New(db)
 
 	conf := apiConfig{
+		db:        db,
 		dbQueries: dbQueries,
 		jwtSecret: jwtSecret,
 	}
 
-	const port = "8080"
+	port := os.Getenv("PORT")
 	mux := http.NewServeMux()
 
 	fs := http.FileServer(http.Dir(filepathRoot))
@@ -52,6 +53,8 @@ func main() {
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("POST /api/users", conf.handleCreateUser)
 	mux.HandleFunc("POST /api/login", conf.handleLogin)
+	mux.HandleFunc("POST /api/refresh", conf.handleRefresh)
+	mux.HandleFunc("POST /api/revoke", conf.handleRevoke)
 	mux.HandleFunc("POST /api/chirps", conf.handleCreateChirp)
 	mux.HandleFunc("GET /api/chirps", conf.handleGetAllChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", conf.handleGetChirp)

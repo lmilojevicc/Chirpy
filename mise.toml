@@ -1,0 +1,26 @@
+[[env]]
+POSTING_USE_HOST_ENVIRONMENT = "true"
+
+[[env]]
+_.file = ".env"
+PORT = "8080"
+SERVER_URL = "http://localhost:{{env.PORT}}"
+
+[tasks."goose:up"]
+description = "Run database migrations up"
+dir = "sql/schema"
+run = "goose postgres $POSTGRES_URL up"
+
+[tasks."goose:down"]
+description = "Roll back the last database migration"
+dir = "sql/schema"
+run = "goose postgres $POSTGRES_URL down"
+
+[tasks."sqlc:generate"]
+description = "Generate Go code from SQL"
+dir = "{{config_root}}"
+run = "sqlc generate"
+
+[tasks."db:connect"]
+description = "Connect to database"
+run = "psql $POSTGRES_URL"

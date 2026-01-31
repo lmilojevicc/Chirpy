@@ -19,6 +19,7 @@ import (
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	db             *sql.DB
 	dbQueries      *database.Queries
 	jwtSecret      string
 }
@@ -272,9 +273,8 @@ func (conf *apiConfig) handleGetChirp(w http.ResponseWriter, r *http.Request) {
 
 func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
 	type payload struct {
-		Email            string `json:"email"`
-		Password         string `json:"password"`
-		ExpiresInSeconds *int   `json:"expires_in_seconds"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 
 	if r.ContentLength == 0 {
@@ -310,21 +310,25 @@ func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const defaultExpiration = 3600
-	const maxExpiration = 3600
-
-	expirationSeconds := defaultExpiration
-	if loginRequest.ExpiresInSeconds != nil {
-		expirationSeconds = *loginRequest.ExpiresInSeconds
-	}
-
-	if expirationSeconds > maxExpiration || expirationSeconds <= 0 {
-		expirationSeconds = maxExpiration
-	}
-
-	token, err := auth.MakeJWT(dbUser.ID, conf.jwtSecret, time.Duration(expirationSeconds)*time.Second)
+	token, err := auth.MakeJWT(dbUser.ID, conf.jwtSecret, time.Hour)
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Couldn't create token")
+		return
+	}
+
+	refreshToken, err := auth.MakeRefreshToken()
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create token")
+		return
+	}
+
+	_, err = conf.dbQueries.CreateRefreshToken(r.Context(), database.CreateRefreshTokenParams{
+		Token:     refreshToken,
+		UserID:    dbUser.ID,
+		ExpiresAt: time.Now().Add(24 * 60 * time.Hour),
+	})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create refresh token")
 		return
 	}
 
@@ -332,9 +336,150 @@ func (conf *apiConfig) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	respondWithJSON(w, http.StatusOK, struct {
 		UserResponse
-		Token string `json:"token"`
+		Token        string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
 	}{
 		UserResponse: userResponse,
 		Token:        token,
+		RefreshToken: refreshToken,
 	})
+}
+
+func (conf *apiConfig) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > 0 {
+		http.Error(w, "no request body allowed", http.StatusBadRequest)
+		return
+	}
+
+	if r.ContentLength == -1 {
+		buf := make([]byte, 1)
+		n, _ := r.Body.Read(buf)
+		if n > 0 {
+			http.Error(w, "no request body allowed", http.StatusBadRequest)
+			return
+		}
+	}
+
+	refreshToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	refreshTokenData, err := conf.dbQueries.GetTokenByToken(r.Context(), refreshToken)
+	if err == sql.ErrNoRows {
+		respondWithError(w, http.StatusUnauthorized, "Refresh token doesn't exist")
+		log.Printf("refresh token doesn't exist: %v\n", err)
+		return
+	}
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't get refresh token")
+		return
+	}
+
+	if refreshTokenData.ExpiresAt.Before(time.Now()) {
+		respondWithError(w, http.StatusUnauthorized, "Expired refresh token")
+		return
+	}
+
+	if refreshTokenData.RevokedAt.Valid {
+		respondWithError(w, http.StatusUnauthorized, "Revoked token")
+	}
+
+	newRefreshToken, err := auth.MakeRefreshToken()
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create new refresh token")
+		return
+	}
+
+	tx, err := conf.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Internal Error")
+		log.Printf("error strating transaction: %v\n", err)
+		return
+	}
+	defer tx.Rollback()
+
+	txQueries := conf.dbQueries.WithTx(tx)
+
+	_, err = txQueries.RevokeToken(r.Context(), refreshToken)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Coludn't revoke old token")
+		return
+	}
+
+	newTokenExpiry := time.Now().Add(60 * 24 * time.Hour)
+	_, err = txQueries.CreateRefreshToken(r.Context(), database.CreateRefreshTokenParams{
+		Token:     newRefreshToken,
+		UserID:    refreshTokenData.UserID,
+		ExpiresAt: newTokenExpiry,
+	})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create new token")
+		log.Printf("error creating new token: %v\n", err)
+		return
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create new token")
+		log.Printf("error commiting transaction: %v\n", err)
+		return
+	}
+
+	accessToken, err := auth.MakeJWT(refreshTokenData.UserID, conf.jwtSecret, time.Hour)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't create access token")
+	}
+
+	respondWithJSON(w, http.StatusOK, struct {
+		Token string `json:"token"`
+	}{
+		Token: accessToken,
+	})
+}
+
+func (conf *apiConfig) handleRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > 0 {
+		respondWithError(w, http.StatusBadRequest, "no body allowed")
+		return
+	}
+
+	if r.ContentLength == -1 {
+		buf := make([]byte, 1)
+		n, _ := r.Body.Read(buf)
+		if n > 0 {
+			respondWithError(w, http.StatusBadRequest, "no body allowed")
+			return
+		}
+	}
+
+	refreshToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	dbToken, err := conf.dbQueries.GetTokenByToken(r.Context(), refreshToken)
+	if err == sql.ErrNoRows {
+		http.Error(w, "Invalid token", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Something went wrong", http.StatusInternalServerError)
+		return
+	}
+
+	if dbToken.RevokedAt.Valid {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	_, err = conf.dbQueries.RevokeToken(r.Context(), dbToken.Token)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Couldn't revoke token")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
