@@ -16,3 +16,13 @@ FROM users
 INNER JOIN refresh_tokens
 ON users.id = refresh_tokens.user_id
 WHERE refresh_tokens.token = $1;
+
+-- name: UpdateUserCredentials :one
+UPDATE users
+SET 
+email = $1,
+hashed_password = $2,
+updated_at = now()
+WHERE id = $3
+RETURNING *;
+

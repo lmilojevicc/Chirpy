@@ -483,3 +483,52 @@ func (conf *apiConfig) handleRevoke(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (conf *apiConfig) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	type payload struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+
+	authToken, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	userID, err := auth.ValidateJWT(authToken, conf.jwtSecret)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Invalid or expired token")
+		return
+	}
+
+	decoder := json.NewDecoder(r.Body)
+	var updateCredentialsRequest payload
+	if err := decoder.Decode(&updateCredentialsRequest); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	hashedPassword, err := auth.HashPassword(updateCredentialsRequest.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	updatedUser, err := conf.dbQueries.UpdateUserCredentials(r.Context(), database.UpdateUserCredentialsParams{
+		Email:          updateCredentialsRequest.Email,
+		HashedPassword: hashedPassword,
+		ID:             userID,
+	})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	respondWithJSON(w, http.StatusOK, UserResponse{
+		ID:        updatedUser.ID,
+		Email:     updatedUser.Email,
+		CreatedAt: updatedUser.CreatedAt,
+		UpdatedAt: updatedUser.UpdatedAt,
+	})
+}

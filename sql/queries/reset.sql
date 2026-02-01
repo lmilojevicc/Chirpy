@@ -1,2 +1,2 @@
 -- name: Reset :exec
-TRUNCATE TABLE chirps, users;
+TRUNCATE TABLE users CASCADE ;

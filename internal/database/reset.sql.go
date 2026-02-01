@@ -10,7 +10,7 @@ import (
 )
 
 const reset = `-- name: Reset :exec
-TRUNCATE TABLE chirps, users
+TRUNCATE TABLE users CASCADE
 `
 
 func (q *Queries) Reset(ctx context.Context) error {

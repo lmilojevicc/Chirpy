@@ -52,6 +52,7 @@ func main() {
 	mux.HandleFunc("POST /admin/reset", conf.handleReset)
 	mux.HandleFunc("GET /api/healthz", handleHealth)
 	mux.HandleFunc("POST /api/users", conf.handleCreateUser)
+	mux.HandleFunc("PUT /api/users", conf.handleUpdateUser)
 	mux.HandleFunc("POST /api/login", conf.handleLogin)
 	mux.HandleFunc("POST /api/refresh", conf.handleRefresh)
 	mux.HandleFunc("POST /api/revoke", conf.handleRevoke)
