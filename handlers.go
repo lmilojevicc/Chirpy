@@ -532,3 +532,55 @@ func (conf *apiConfig) handleUpdateUser(w http.ResponseWriter, r *http.Request) 
 		UpdatedAt: updatedUser.UpdatedAt,
 	})
 }
+
+func (conf *apiConfig) handleDeleteChirp(w http.ResponseWriter, r *http.Request) {
+	idStr := r.PathValue("chirpID")
+	chirpID, err := uuid.Parse(idStr)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Not a UUID")
+		return
+	}
+
+	token, err := auth.GetBearerToken(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, conf.jwtSecret)
+	if err != nil {
+		respondWithError(w, http.StatusForbidden, "Invalid or expired token")
+		return
+	}
+
+	chirp, err := conf.dbQueries.GetChirp(r.Context(), chirpID)
+	if err == sql.ErrNoRows {
+		respondWithError(w, http.StatusNotFound, "chirp doesn't exist")
+		return
+	}
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	if chirp.UserID != userID {
+		respondWithError(w, http.StatusForbidden, "you are not allowed to delete this chirp")
+		return
+	}
+
+	_, err = conf.dbQueries.DeleteChirpById(r.Context(), database.DeleteChirpByIdParams{
+		ID:     chirpID,
+		UserID: userID,
+	})
+
+	if err == sql.ErrNoRows {
+		respondWithError(w, http.StatusNotFound, "chirp doesn't exist")
+		return
+	}
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}

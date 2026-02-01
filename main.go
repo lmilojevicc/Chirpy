@@ -59,6 +59,7 @@ func main() {
 	mux.HandleFunc("POST /api/chirps", conf.handleCreateChirp)
 	mux.HandleFunc("GET /api/chirps", conf.handleGetAllChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", conf.handleGetChirp)
+	mux.HandleFunc("DELETE /api/chirps/{chirpID}", conf.handleDeleteChirp)
 
 	server := http.Server{
 		Handler: mux,
