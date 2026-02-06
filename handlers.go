@@ -22,6 +22,7 @@ type apiConfig struct {
 	db             *sql.DB
 	dbQueries      *database.Queries
 	jwtSecret      string
+	polkaAPIKey    string
 }
 
 func (conf *apiConfig) middlewareMetricsIncrement(next http.Handler) http.Handler {
@@ -589,6 +590,17 @@ func (conf *apiConfig) handleDeleteChirp(w http.ResponseWriter, r *http.Request)
 }
 
 func (conf *apiConfig) handlePolkaWebhook(w http.ResponseWriter, r *http.Request) {
+	apiKey, err := auth.GetAPIKey(r.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	if apiKey != conf.polkaAPIKey {
+		respondWithError(w, http.StatusUnauthorized, "Invalid api key")
+		return
+	}
+
 	type payload struct {
 		Event string `json:"event"`
 		Data  struct {
@@ -610,7 +622,7 @@ func (conf *apiConfig) handlePolkaWebhook(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	_, err := conf.dbQueries.UpgradeUserAccount(r.Context(), req.Data.UserID)
+	_, err = conf.dbQueries.UpgradeUserAccount(r.Context(), req.Data.UserID)
 	if err == sql.ErrNoRows {
 		respondWithError(w, http.StatusNotFound, "User not found")
 		return

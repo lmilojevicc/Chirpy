@@ -21,6 +21,7 @@ func main() {
 
 	dbURL := os.Getenv("POSTGRES_URL")
 	jwtSecret := os.Getenv("JWT_SECRET")
+	polkaSecret := os.Getenv("POLKA_KEY")
 
 	const filepathRoot = "."
 
@@ -38,9 +39,10 @@ func main() {
 	dbQueries := database.New(db)
 
 	conf := apiConfig{
-		db:        db,
-		dbQueries: dbQueries,
-		jwtSecret: jwtSecret,
+		db:          db,
+		dbQueries:   dbQueries,
+		jwtSecret:   jwtSecret,
+		polkaAPIKey: polkaSecret,
 	}
 
 	port := os.Getenv("PORT")
