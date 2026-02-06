@@ -86,51 +86,22 @@ func (q *Queries) GetChirp(ctx context.Context, id uuid.UUID) (Chirp, error) {
 }
 
 const getChirps = `-- name: GetChirps :many
-SELECT
-    id, created_at, updated_at, body, user_id
-FROM
-    chirps
-ORDER BY
-    created_at ASC
-`
-
-func (q *Queries) GetChirps(ctx context.Context) ([]Chirp, error) {
-	rows, err := q.db.QueryContext(ctx, getChirps)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Chirp
-	for rows.Next() {
-		var i Chirp
-		if err := rows.Scan(
-			&i.ID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Body,
-			&i.UserID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const getChirpsByAuthor = `-- name: GetChirpsByAuthor :many
 SELECT id, created_at, updated_at, body, user_id
 FROM chirps
-WHERE user_id = $1
+WHERE ($1::bool = false OR user_id = $2)
+ORDER BY 
+    CASE WHEN $3::bool THEN created_at END DESC,
+    CASE WHEN $3::bool = false THEN created_at END ASC
 `
 
-func (q *Queries) GetChirpsByAuthor(ctx context.Context, userID uuid.UUID) ([]Chirp, error) {
-	rows, err := q.db.QueryContext(ctx, getChirpsByAuthor, userID)
+type GetChirpsParams struct {
+	HasAuthorID bool
+	AuthorID    uuid.UUID
+	SortDesc    bool
+}
+
+func (q *Queries) GetChirps(ctx context.Context, arg GetChirpsParams) ([]Chirp, error) {
+	rows, err := q.db.QueryContext(ctx, getChirps, arg.HasAuthorID, arg.AuthorID, arg.SortDesc)
 	if err != nil {
 		return nil, err
 	}

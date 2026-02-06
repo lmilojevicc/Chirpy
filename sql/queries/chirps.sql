@@ -6,14 +6,6 @@ VALUES
 RETURNING
     *;
 
--- name: GetChirps :many
-SELECT
-    *
-FROM
-    chirps
-ORDER BY
-    created_at ASC;
-
 -- name: GetChirp :one
 SELECT
     *
@@ -28,7 +20,10 @@ FROM chirps
 WHERE id = $1 AND user_id = $2
 RETURNING *;
 
--- name: GetChirpsByAuthor :many
+-- name: GetChirps :many
 SELECT *
 FROM chirps
-WHERE user_id = $1;
+WHERE (@has_author_id::bool = false OR user_id = @author_id)
+ORDER BY 
+    CASE WHEN @sort_desc::bool THEN created_at END DESC,
+    CASE WHEN @sort_desc::bool = false THEN created_at END ASC;

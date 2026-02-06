@@ -237,16 +237,19 @@ func convertToChirpResponse(chirp database.Chirp) ChirpResponse {
 }
 
 func (conf *apiConfig) handleGetAllChirps(w http.ResponseWriter, r *http.Request) {
-	author := r.URL.Query().Get("author_id")
-	authorUUID, err := uuid.Parse(author)
+	authorIDStr := r.URL.Query().Get("author_id")
+	sortStr := r.URL.Query().Get("sort")
 
-	var chirps []database.Chirp
-	if author != "" && err == nil {
-		chirps, err = conf.dbQueries.GetChirpsByAuthor(r.Context(), authorUUID)
-	} else {
-		chirps, err = conf.dbQueries.GetChirps(r.Context())
+	authorUUID, err := uuid.Parse(authorIDStr)
+	hasAuthor := authorIDStr != "" && err == nil
+
+	dbQueryArgs := database.GetChirpsParams{
+		HasAuthorID: hasAuthor,
+		AuthorID:    authorUUID,
+		SortDesc:    sortStr == "desc",
 	}
 
+	chirps, err := conf.dbQueries.GetChirps(r.Context(), dbQueryArgs)
 	if err != nil {
 		respondWithError(w, 500, "Couldn't get chirps")
 		return
