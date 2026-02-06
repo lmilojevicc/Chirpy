@@ -6,6 +6,9 @@ _.file = ".env"
 PORT = "8080"
 SERVER_URL = "http://localhost:{{env.PORT}}"
 
+[tools]
+"go:github.com/pressly/goose/v3/cmd/goose" = "latest"
+
 [tasks."goose:up"]
 description = "Run database migrations up"
 dir = "sql/schema"
